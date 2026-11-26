@@ -1,6 +1,7 @@
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.types import Command
+from pydantic import BaseModel, Field
 
 from prompts.prompts_essay import (
     LATEST_ESSAY_FEEDBACK_SYSTEM_PROMPT,
@@ -10,19 +11,23 @@ from tools.tools_model import create_chat_model
 
 MAX_ITERATIONS = 3
 
+class EssayFeedback(BaseModel):
+    has_feedback: bool = Field(description="当前稿是否有具体且值得修改的问题")
+    feedback_text: str = Field(description="反馈意见；无需修改时填写“无需修改”")
+
 class WriteCraftState(MessagesState, total=False):
-    iteration_count: int
     essay_title: str
     essay_requirements: str
     grade_level: str
+    has_feedback: bool
+    iteration_count: int
 
 llm = create_chat_model()
 
-def check_iteration_count(state: WriteCraftState) -> Command:
+def check_feedback_end(state: WriteCraftState) -> Command:
     if state.get("iteration_count", 0) >= MAX_ITERATIONS:
         return Command(goto=END)
     return Command(goto="give_feedback_on_latest_essay")
-
 
 def give_feedback_on_latest_essay(state: WriteCraftState) -> dict:
     """结合聊天记录，对最后一版作文提出意见"""
@@ -33,12 +38,18 @@ def give_feedback_on_latest_essay(state: WriteCraftState) -> dict:
             essay_requirements=state.get("essay_requirements", "未提供"),
         )
     )
-    reply = llm.invoke([instruction, *state["messages"]])
+    feedback = llm.with_structured_output(
+        EssayFeedback, method="function_calling"
+    ).invoke([instruction, *state["messages"]])
     return {
-        "messages": [reply],
-        "iteration_count": state.get("iteration_count", 0) + 1,
+        "messages": [AIMessage(content=feedback.feedback_text)],
+        "has_feedback": feedback.has_feedback,
     }
 
+def check_revision_end(state: WriteCraftState) -> Command:
+    if not state.get("has_feedback", True):
+        return Command(goto=END)
+    return Command(goto="revise_latest_essay")
 
 def revise_latest_essay(state: WriteCraftState) -> dict:
     """根据最新意见修改最后一版作文"""
@@ -56,19 +67,23 @@ def revise_latest_essay(state: WriteCraftState) -> dict:
         for message in state["messages"]
     ]
     reply = HumanMessage(content=llm.invoke([instruction, *messages]).content)
-    return {"messages": [reply]}
+    return {
+        "messages": [reply],
+        "iteration_count": state.get("iteration_count", 0) + 1,
+    }
 
 
 # 构建graph
 builder = StateGraph(WriteCraftState)
 
-builder.add_node("check_iteration_count", check_iteration_count)
+builder.add_node("check_feedback_end", check_feedback_end)
 builder.add_node("give_feedback_on_latest_essay", give_feedback_on_latest_essay)
+builder.add_node("check_revision_end", check_revision_end)
 builder.add_node("revise_latest_essay", revise_latest_essay)
 
-builder.add_edge(START, "give_feedback_on_latest_essay")
-builder.add_edge("give_feedback_on_latest_essay", "revise_latest_essay")
-builder.add_edge("revise_latest_essay", "check_iteration_count")
+builder.add_edge(START, "check_feedback_end")
+builder.add_edge("give_feedback_on_latest_essay", "check_revision_end")
+builder.add_edge("revise_latest_essay", "check_feedback_end")
 
 graph = builder.compile()
 
