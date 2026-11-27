@@ -1,14 +1,21 @@
+import mimetypes
+import base64
+
+from pathlib import Path
+
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from prompts.prompts_essay import (
+    OCR_SYSTEM_PROMPT,
     ESSAY_COMPARISON_SYSTEM_PROMPT,
+    INITIAL_ESSAY_GENERATION_SYSTEM_PROMPT,
     LATEST_ESSAY_FEEDBACK_SYSTEM_PROMPT,
     LATEST_ESSAY_REVISION_SYSTEM_PROMPT,
 )
-from tools.tools_model import create_chat_model
+from tools.tools_model import create_chat_model, create_ocr_model
 
 MAX_ITERATIONS = 3
 
@@ -17,13 +24,59 @@ class EssayFeedback(BaseModel):
     feedback_text: str = Field(description="反馈意见；无需修改时填写“无需修改”")
 
 class WriteCraftState(MessagesState, total=False):
-    essay_title: str
-    essay_requirements: str
-    grade_level: str
-    has_feedback: bool
-    iteration_count: int
+    essay_title: str            # 参数输入，作文标题
+    essay_requirements: str     # 参数输入，作文要求
+    grade_level: str            # 参数输入，年级，例如 初中一年级
+    image_file_name: str        # 参数输入，图片文件名
+    image_base64: str           # 参数输入，图片文件内容的 base64 字符串
+    has_feedback: bool          # 内部使用，是否有反馈意见
+    iteration_count: int        # 内部使用，迭代次数
 
 llm = create_chat_model()
+ocr_model = create_ocr_model()
+
+def extract_essay_from_image_if_needed(state: WriteCraftState) -> dict:
+    """没有消息且提供了图片时，提取图片中的作文文字。"""
+    if state.get("messages"):
+        return {}
+
+    image_file_name = state.get("image_file_name")
+    image_base64 = state.get("image_base64")
+    if not image_file_name or not image_base64:
+        return {}
+
+    mime_type = mimetypes.guess_type(image_file_name)[0]
+    if not mime_type or not mime_type.startswith("image/"):
+        raise ValueError(f"无法根据文件名识别图片类型：{image_file_name}")
+
+    response = ocr_model.invoke([
+        SystemMessage(content=OCR_SYSTEM_PROMPT),
+        HumanMessage(content=[
+            {
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:{mime_type};base64,{image_base64}",
+                },
+            },
+        ])
+    ])
+    essay_text = response.text.strip()
+    if not essay_text:
+        raise ValueError("未能从图片中提取作文文字")
+    return {"messages": [HumanMessage(content=essay_text)]}
+
+def generate_initial_essay_if_needed(state: WriteCraftState) -> dict:
+    """没有消息时，按作文标题和要求生成初稿"""
+    if state.get("messages"):
+        return {}
+    instruction = SystemMessage(
+        content=INITIAL_ESSAY_GENERATION_SYSTEM_PROMPT.format(
+            grade_level=state.get("grade_level", "初中一年级"),
+            essay_title=state.get("essay_title", "未提供"),
+            essay_requirements=state.get("essay_requirements", "未提供"),
+        )
+    )
+    return {"messages": [HumanMessage(content=llm.invoke([instruction]).content)]}
 
 def check_feedback_end(state: WriteCraftState) -> Command:
     if state.get("iteration_count", 0) >= MAX_ITERATIONS:
@@ -102,13 +155,17 @@ def compare_original_and_final_essay(state: WriteCraftState) -> dict:
 # 构建graph
 builder = StateGraph(WriteCraftState)
 
+builder.add_node("extract_essay_from_image_if_needed", extract_essay_from_image_if_needed)
+builder.add_node("generate_initial_essay_if_needed", generate_initial_essay_if_needed)
 builder.add_node("check_feedback_end", check_feedback_end)
 builder.add_node("give_feedback_on_latest_essay", give_feedback_on_latest_essay)
 builder.add_node("check_revision_end", check_revision_end)
 builder.add_node("revise_latest_essay", revise_latest_essay)
 builder.add_node("compare_original_and_final_essay", compare_original_and_final_essay)
 
-builder.add_edge(START, "check_feedback_end")
+builder.add_edge(START, "extract_essay_from_image_if_needed")
+builder.add_edge("extract_essay_from_image_if_needed", "generate_initial_essay_if_needed")
+builder.add_edge("generate_initial_essay_if_needed", "check_feedback_end")
 builder.add_edge("give_feedback_on_latest_essay", "check_revision_end")
 builder.add_edge("revise_latest_essay", "check_feedback_end")
 builder.add_edge("compare_original_and_final_essay", END)
@@ -117,6 +174,22 @@ graph = builder.compile()
 
 # 测试代码
 if __name__ == "__main__":
+    MAX_ITERATIONS = 1
+
+    image_path = Path("/Users/zhaotian/Downloads/essay.jpeg")
+    param = {
+        "grade_level": "初中一年级",
+        "essay_title": "那一刻，我真后悔",
+        "essay_requirements": "字数要求：600字左右",
+        "image_file_name": image_path.name,
+        "image_base64": base64.b64encode(image_path.read_bytes()).decode("ascii"),
+    }
+    for update in graph.stream(param, stream_mode="updates"):
+        for node_name, node_update in update.items():
+            if isinstance(node_update, dict):
+                for message in node_update.get("messages", []):
+                    print(f"[{node_name}]\n{message.content}\n", flush=True)
+
     user_input = (
         "春天来了，万物复苏。小草从地下探出头来，嫩绿嫩绿的。树木长出了新芽，五颜六色的花朵竞相开放。"
         "小鸟在枝头唱着动听的歌，好像在欢迎春天的到来。"
@@ -124,12 +197,13 @@ if __name__ == "__main__":
         "春天真美啊！我爱这充满生机的春天！"
     )
     print(user_input + "\n", flush=True)
-    for update in graph.stream({
+    param = {
         "messages": [("user", user_input)],
         "grade_level": "初中一年级",
         "essay_title": "春天",
         "essay_requirements": "字数要求：100字左右",
-    }, stream_mode="updates"):
+    }
+    for update in graph.stream(param, stream_mode="updates"):
         for node_name, node_update in update.items():
             if isinstance(node_update, dict):
                 for message in node_update.get("messages", []):
