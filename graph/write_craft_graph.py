@@ -4,6 +4,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from prompts.prompts_essay import (
+    ESSAY_COMPARISON_SYSTEM_PROMPT,
     LATEST_ESSAY_FEEDBACK_SYSTEM_PROMPT,
     LATEST_ESSAY_REVISION_SYSTEM_PROMPT,
 )
@@ -26,7 +27,7 @@ llm = create_chat_model()
 
 def check_feedback_end(state: WriteCraftState) -> Command:
     if state.get("iteration_count", 0) >= MAX_ITERATIONS:
-        return Command(goto=END)
+        return Command(goto="compare_original_and_final_essay")
     return Command(goto="give_feedback_on_latest_essay")
 
 def give_feedback_on_latest_essay(state: WriteCraftState) -> dict:
@@ -48,7 +49,7 @@ def give_feedback_on_latest_essay(state: WriteCraftState) -> dict:
 
 def check_revision_end(state: WriteCraftState) -> Command:
     if not state.get("has_feedback", True):
-        return Command(goto=END)
+        return Command(goto="compare_original_and_final_essay")
     return Command(goto="revise_latest_essay")
 
 def revise_latest_essay(state: WriteCraftState) -> dict:
@@ -72,6 +73,31 @@ def revise_latest_essay(state: WriteCraftState) -> dict:
         "iteration_count": state.get("iteration_count", 0) + 1,
     }
 
+def compare_original_and_final_essay(state: WriteCraftState) -> dict:
+    """对比原稿和终稿，说明修改效果"""
+    essays = [
+        message.content
+        for message in state["messages"]
+        if isinstance(message, HumanMessage)
+    ]
+    if not essays:
+        comparison = "请提供作文。"
+    elif essays[0].strip() == essays[-1].strip():
+        comparison = "作文没有修改。"
+    else:
+        instruction = SystemMessage(
+            content=ESSAY_COMPARISON_SYSTEM_PROMPT.format(
+                grade_level=state.get("grade_level", "初中一年级"),
+                essay_title=state.get("essay_title", "未提供"),
+                essay_requirements=state.get("essay_requirements", "未提供"),
+            )
+        )
+        comparison = llm.invoke([
+            instruction,
+            HumanMessage(content=f"原稿：\n{essays[0]}\n\n终稿：\n{essays[-1]}"),
+        ]).content
+    return {"messages": [AIMessage(content=comparison)]}
+
 
 # 构建graph
 builder = StateGraph(WriteCraftState)
@@ -80,10 +106,12 @@ builder.add_node("check_feedback_end", check_feedback_end)
 builder.add_node("give_feedback_on_latest_essay", give_feedback_on_latest_essay)
 builder.add_node("check_revision_end", check_revision_end)
 builder.add_node("revise_latest_essay", revise_latest_essay)
+builder.add_node("compare_original_and_final_essay", compare_original_and_final_essay)
 
 builder.add_edge(START, "check_feedback_end")
 builder.add_edge("give_feedback_on_latest_essay", "check_revision_end")
 builder.add_edge("revise_latest_essay", "check_feedback_end")
+builder.add_edge("compare_original_and_final_essay", END)
 
 graph = builder.compile()
 
