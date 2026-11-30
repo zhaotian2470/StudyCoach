@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>作文写作教练</title>
+  <style>
+    :root { font-family: -apple-system, BlinkMacSystemFont, "Microsoft YaHei", sans-serif; color: #253044; background: #f4f6f9; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 760px; margin: 48px auto; padding: 32px; background: white; border-radius: 14px; box-shadow: 0 8px 30px #182a4412; }
+    h1 { margin: 0 0 8px; }
+    h2 { margin: 0; font-size: 18px; }
+    .hint { margin: 0 0 28px; color: #64748b; }
+    label { display: grid; gap: 7px; margin-bottom: 18px; font-weight: 600; }
+    input, textarea { width: 100%; padding: 11px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; font-weight: 400; }
+    textarea { min-height: 80px; resize: vertical; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .section-title { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 16px; }
+    .image-row { display: grid; grid-template-columns: 1fr auto; gap: 16px; padding: 18px 18px 4px; margin-bottom: 12px; border: 1px solid #e2e8f0; border-radius: 10px; }
+    .image-row label { margin-bottom: 14px; }
+    button { padding: 10px 16px; border: 0; border-radius: 8px; background: #334e9f; color: white; font: inherit; cursor: pointer; }
+    button.secondary { background: #e8edf9; color: #334e9f; }
+    button.remove { justify-self: end; margin-bottom: 14px; background: #fce8e8; color: #a93432; }
+    button:disabled { opacity: .6; cursor: wait; }
+    #status { min-height: 24px; color: #526175; }
+    @media (max-width: 640px) { main { margin: 0; padding: 24px 16px; border-radius: 0; } .grid, .image-row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>作文写作教练</h1>
+    <p class="hint">上传作文图片，生成原稿与终稿的对照页面。</p>
+    <form id="coach-form">
+      <label>LangGraph 服务 URL
+        <input name="url" type="url" value="http://127.0.0.1:2024" required>
+      </label>
+      <label>访问密钥
+        <input name="api_key" type="password" autocomplete="off" required>
+      </label>
+      <div class="grid">
+        <label>年级
+          <input name="grade_level" value="初中一年级" required>
+        </label>
+        <label>作文标题
+          <input name="essay_title" value="那一刻，我真后悔" required>
+        </label>
+      </div>
+      <label>作文要求
+        <textarea name="essay_requirements" required>字数要求：600字左右</textarea>
+      </label>
+      <div class="section-title">
+        <h2>作文图片（按页序）</h2>
+        <button id="add-image" class="secondary" type="button">添加图片</button>
+      </div>
+      <div id="images"></div>
+      <button id="submit" type="submit">生成对照页面</button>
+      <p id="status" role="status"></p>
+    </form>
+  </main>
+  <script>
+    const form = document.querySelector("#coach-form");
+    const imageRows = document.querySelector("#images");
+    const status = document.querySelector("#status");
+    const submitButton = document.querySelector("#submit");
+
+    function addImageRow() {
+      const row = document.createElement("div");
+      row.className = "image-row";
+      row.innerHTML = `
+        <label>图片文件<input class="image-file" type="file" accept="image/*" required></label>
+        <button class="remove" type="button">移除图片</button>
+      `;
+      row.querySelector(".remove").addEventListener("click", () => row.remove());
+      imageRows.append(row);
+    }
+
+    function fileToBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
+        reader.onerror = () => reject(new Error(`无法读取图片：${file.name}`));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    document.querySelector("#add-image").addEventListener("click", addImageRow);
+    addImageRow();
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!form.reportValidity()) return;
+      const rows = [...imageRows.querySelectorAll(".image-row")];
+      if (!rows.length) {
+        status.textContent = "请至少添加一张图片。";
+        return;
+      }
+
+      const resultWindow = window.open("", "_blank");
+      if (!resultWindow) {
+        status.textContent = "浏览器阻止了新窗口，请允许弹出窗口后重试。";
+        return;
+      }
+      resultWindow.document.write('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>正在生成</title><p>正在生成作文对照页，请稍候…</p></html>');
+      resultWindow.document.close();
+      submitButton.disabled = true;
+      status.textContent = "正在识别和修改作文，请稍候…";
+
+      try {
+        const images = await Promise.all(rows.map(async (row) => {
+          const file = row.querySelector(".image-file").files[0];
+          return {
+            image_file_name: file.name,
+            image_base64: await fileToBase64(file),
+          };
+        }));
+        const url = form.elements.url.value.trim().replace(/\/+$/, "");
+        const endpoint = url.endsWith("/runs/wait") ? url : `${url}/runs/wait`;
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${form.elements.api_key.value.trim()}`,
+          },
+          body: JSON.stringify({
+            assistant_id: "writing_coach",
+            input: {
+              grade_level: form.elements.grade_level.value.trim(),
+              essay_title: form.elements.essay_title.value.trim(),
+              essay_requirements: form.elements.essay_requirements.value.trim(),
+              images,
+            },
+          }),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+        const result = await response.json();
+        if (typeof result.review_html !== "string" || !result.review_html.trim()) {
+          throw new Error("响应中没有 review_html。");
+        }
+        resultWindow.document.open();
+        resultWindow.document.write(result.review_html);
+        resultWindow.document.close();
+        status.textContent = "生成完成，结果已在新窗口打开。";
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        status.textContent = `生成失败：${message}`;
+        if (!resultWindow.closed) resultWindow.document.body.textContent = `生成失败：${message}`;
+      } finally {
+        submitButton.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

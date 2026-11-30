@@ -1,0 +1,11 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "writing_coach": "./graph/writing_coach_graph.py:graph"
+  },
+  "env": "./.env",
+  "auth": {
+    "path": "./auth.py:auth",
+    "disable_studio_auth": true
+  }
+}
