@@ -2,6 +2,7 @@ import mimetypes
 import base64
 
 from pathlib import Path
+from typing import TypedDict
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.graph import END, START, MessagesState, StateGraph
@@ -40,45 +41,54 @@ class EssayReviewAnnotationResult(BaseModel):
     """批注集合"""
     annotations: list[EssayReviewAnnotation] = Field(description="按原稿出现顺序排列的批注")
 
+class InitialEssayImage(TypedDict):
+    """包含原始作文的图片"""
+    image_file_name: str
+    image_base64: str
+
 class WritingCoachState(MessagesState, total=False):
     """写作教练状态"""
-    essay_title: str            # 参数输入，作文标题
-    essay_requirements: str     # 参数输入，作文要求
-    grade_level: str            # 参数输入，年级，例如 初中一年级
-    image_file_name: str        # 参数输入，图片文件名
-    image_base64: str           # 参数输入，图片文件内容的 base64 字符串
-    has_feedback: bool          # 内部使用，是否有反馈意见
-    iteration_count: int        # 内部使用，迭代次数
-    review_html: str            # 可独立打开的作文对照 HTML
+    essay_title: str                    # 参数输入，作文标题
+    essay_requirements: str             # 参数输入，作文要求
+    grade_level: str                    # 参数输入，年级，例如 初中一年级
+    images: list[InitialEssayImage]     # 参数输入，按作文页序排列的图片列表
+    has_feedback: bool                  # 内部使用，是否有反馈意见
+    iteration_count: int                # 内部使用，迭代次数
+    review_html: str                    # 可独立打开的作文对照 HTML
 
 llm = create_chat_model()
 ocr_model = create_ocr_model()
 
 def extract_essay_from_image(state: WritingCoachState) -> dict:
-    """从图片中提取作文"""
-    """提取条件：状态中没有作文，并且包括图片消息"""
+    """状态中没有作文时，按图片顺序提取作文原文"""
     if state.get("messages"):
         return {}
 
-    image_file_name = state.get("image_file_name")
-    image_base64 = state.get("image_base64")
-    if not image_file_name or not image_base64:
+    images = state.get("images")
+    if not images:
         return {}
 
-    mime_type = mimetypes.guess_type(image_file_name)[0]
-    if not mime_type or not mime_type.startswith("image/"):
-        raise ValueError(f"无法根据文件名识别图片类型：{image_file_name}")
+    content = []
+    if len(images) > 1:
+        content.append({
+            "type": "text",
+            "text": "这些图片按顺序组成同一篇作文。请按图片顺序识别；跨图片延续的段落保持连续，不要重复正文。",
+        })
+    for index, image in enumerate(images, start=1):
+        if not isinstance(image, dict) or not image.get("image_file_name") or not image.get("image_base64"):
+            raise ValueError(f"第 {index} 张图片缺少 image_file_name 或 image_base64")
+        image_file_name = image["image_file_name"]
+        mime_type = mimetypes.guess_type(image_file_name)[0]
+        if not mime_type or not mime_type.startswith("image/"):
+            raise ValueError(f"无法根据文件名识别图片类型：{image_file_name}")
+        content.append({
+            "type": "image_url",
+            "image_url": {"url": f"data:{mime_type};base64,{image['image_base64']}"},
+        })
 
     response = ocr_model.invoke([
         SystemMessage(content=OCR_SYSTEM_PROMPT),
-        HumanMessage(content=[
-            {
-                "type": "image_url",
-                "image_url": {
-                    "url": f"data:{mime_type};base64,{image_base64}",
-                },
-            },
-        ])
+        HumanMessage(content=content),
     ])
     essay_text = response.text.strip()
     if not essay_text:
@@ -222,13 +232,18 @@ if __name__ == "__main__":
     MAX_REVISION_ROUNDS = 1
 
     # 测试场景：作文在图片中
-    image_path = Path("/Users/zhaotian/Downloads/essay.jpeg")
+    image_paths = [Path("/Users/zhaotian/Downloads/essay.jpeg")]
     param = {
         "grade_level": "初中一年级",
         "essay_title": "那一刻，我真后悔",
         "essay_requirements": "字数要求：600字左右",
-        "image_file_name": image_path.name,
-        "image_base64": base64.b64encode(image_path.read_bytes()).decode("ascii"),
+        "images": [
+            {
+                "image_file_name": image_path.name,
+                "image_base64": base64.b64encode(image_path.read_bytes()).decode("ascii"),
+            }
+            for image_path in image_paths
+        ],
     }
     for update in graph.stream(param, stream_mode="updates"):
         for node_name, node_update in update.items():
@@ -237,7 +252,7 @@ if __name__ == "__main__":
                     print(f"[{node_name}]\n{message.content}\n", flush=True)
 
                 if node_name == "generate_essay_review_html" and node_update.get("review_html"):
-                    review_path = image_path.with_suffix(".review.html")
+                    review_path = image_paths[0].with_suffix(".review.html")
                     review_path.write_text(node_update["review_html"], encoding="utf-8")
                     print(f"作文对照页已保存：{review_path}", flush=True)
 
