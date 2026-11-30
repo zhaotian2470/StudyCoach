@@ -78,7 +78,7 @@ INITIAL_ESSAY_GENERATION_SYSTEM_PROMPT = (
     "只输出作文正文，不附加标题、点评或说明。"
 )
 
-LATEST_ESSAY_FEEDBACK_SYSTEM_PROMPT = (
+REVISION_FEEDBACK_SYSTEM_PROMPT = (
     "你是一名{grade_level}的作文指导老师，结合作文标题和要求做出点评。\n"
     "作文标题：{essay_title}\n"
     "作文要求：\n{essay_requirements}\n"
@@ -104,7 +104,7 @@ LATEST_ESSAY_FEEDBACK_SYSTEM_PROMPT = (
     "样例3｜聊天记录中没有作文。判断：无反馈。意见：请提供作文。"
 )
 
-LATEST_ESSAY_REVISION_SYSTEM_PROMPT = (
+ESSAY_REVISION_SYSTEM_PROMPT = (
     "你是一名{grade_level}的作文修改助手。\n"
     "作文标题：{essay_title}\n"
     "作文要求：\n{essay_requirements}\n"

@@ -1,4 +1,4 @@
-"""生成可独立打开的作文原稿、终稿对照页。"""
+"""生成可独立打开的作文原稿、终稿对照页"""
 
 from difflib import SequenceMatcher
 from html import escape
