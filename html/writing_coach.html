@@ -127,8 +127,7 @@
           };
         }));
         const url = serviceUrl.trim().replace(/\/+$/, "");
-        const endpoint = url.endsWith("/runs/wait") ? url : `${url}/runs/wait`;
-        const response = await fetch(endpoint, {
+        const response = await fetch(url, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
