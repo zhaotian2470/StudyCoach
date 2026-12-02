@@ -17,10 +17,19 @@ from prompts.prompts_essay import (
     ESSAY_REVISION_SYSTEM_PROMPT,
 )
 from tools.tools_essay_review_html import build_essay_review_html
+from tools.tools_env import load_env, query_env_value_positive_int
 from tools.tools_model import create_chat_model, create_ocr_model
 
+load_env()
+
 # 最大修订轮数
-MAX_REVISION_ROUNDS = 3
+MAX_REVISION_ROUNDS = query_env_value_positive_int("MAX_REVISION_ROUNDS")
+
+# 输入长度上限
+MAX_ESSAY_TITLE_LENGTH = query_env_value_positive_int("MAX_ESSAY_TITLE_LENGTH")
+MAX_ESSAY_REQUIREMENTS_LENGTH = query_env_value_positive_int("MAX_ESSAY_REQUIREMENTS_LENGTH")
+MAX_GRADE_LEVEL_LENGTH = query_env_value_positive_int("MAX_GRADE_LEVEL_LENGTH")
+MAX_IMAGES_BASE64_SIZE = query_env_value_positive_int("MAX_IMAGES_BASE64_SIZE")
 
 # 缺省值
 DEFAULT_GRADE_LEVEL = "初中一年级"
@@ -58,6 +67,37 @@ class WritingCoachState(MessagesState, total=False):
 
 llm = create_chat_model()
 ocr_model = create_ocr_model()
+
+def validate_input(state: WritingCoachState) -> dict:
+    """在调用模型前验证输入长度"""
+    text_limits = (
+        ("essay_title", MAX_ESSAY_TITLE_LENGTH),
+        ("essay_requirements", MAX_ESSAY_REQUIREMENTS_LENGTH),
+        ("grade_level", MAX_GRADE_LEVEL_LENGTH),
+    )
+    for field, limit in text_limits:
+        value = state.get(field)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise ValueError(f"{field} 必须是字符串")
+        if len(value) > limit:
+            raise ValueError(f"{field} 不能超过 {limit} 字")
+
+    images = state.get("images") or []
+    if not isinstance(images, list):
+        raise ValueError("images 必须是列表")
+    total_size = 0
+    for index, image in enumerate(images, start=1):
+        if not isinstance(image, dict) or not isinstance(image.get("image_base64"), str):
+            raise ValueError(f"第 {index} 张图片的 image_base64 必须是字符串")
+        try:
+            total_size += len(image["image_base64"].encode("ascii"))
+        except UnicodeEncodeError as error:
+            raise ValueError(f"第 {index} 张图片的 image_base64 包含非 ASCII 字符") from error
+        if total_size > MAX_IMAGES_BASE64_SIZE:
+            raise ValueError(f"图片 Base64 数据总大小不能超过 {MAX_IMAGES_BASE64_SIZE} 字节")
+    return {}
 
 def extract_essay_from_image(state: WritingCoachState) -> dict:
     """状态中没有作文时，按图片顺序提取作文原文"""
@@ -209,6 +249,7 @@ def generate_essay_review_html(state: WritingCoachState) -> dict:
 # 构建graph
 builder = StateGraph(WritingCoachState)
 
+builder.add_node("validate_input", validate_input)
 builder.add_node("extract_essay_from_image", extract_essay_from_image)
 builder.add_node("generate_initial_essay", generate_initial_essay)
 builder.add_node("check_revision_round_limit", check_revision_round_limit)
@@ -217,7 +258,8 @@ builder.add_node("check_revision_needed", check_revision_needed)
 builder.add_node("revise_essay", revise_essay)
 builder.add_node("generate_essay_review_html", generate_essay_review_html)
 
-builder.add_edge(START, "extract_essay_from_image")
+builder.add_edge(START, "validate_input")
+builder.add_edge("validate_input", "extract_essay_from_image")
 builder.add_edge("extract_essay_from_image", "generate_initial_essay")
 builder.add_edge("generate_initial_essay", "check_revision_round_limit")
 builder.add_edge("generate_revision_feedback", "check_revision_needed")
@@ -228,9 +270,6 @@ graph = builder.compile()
 
 # 测试代码
 if __name__ == "__main__":
-
-    MAX_REVISION_ROUNDS = 1
-
     # 测试场景：作文在图片中
     image_paths = [Path("/Users/zhaotian/Downloads/essay.jpeg")]
     param = {

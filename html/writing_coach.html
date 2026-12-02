@@ -32,22 +32,19 @@
     <h1>作文写作教练</h1>
     <p class="hint">上传作文图片，生成原稿与终稿的对照页面。</p>
     <form id="coach-form">
-      <label>LangGraph 服务 URL
-        <input name="url" type="url" value="http://127.0.0.1:2024" required>
-      </label>
       <label>访问密钥
         <input name="api_key" type="password" autocomplete="off" required>
       </label>
       <div class="grid">
         <label>年级
-          <input name="grade_level" value="初中一年级" required>
+          <input name="grade_level" required>
         </label>
         <label>作文标题
-          <input name="essay_title" value="那一刻，我真后悔" required>
+          <input name="essay_title" required>
         </label>
       </div>
       <label>作文要求
-        <textarea name="essay_requirements" required>字数要求：600字左右</textarea>
+        <textarea name="essay_requirements" required></textarea>
       </label>
       <div class="section-title">
         <h2>作文图片（按页序）</h2>
@@ -58,11 +55,18 @@
       <p id="status" role="status"></p>
     </form>
   </main>
+  <script src="writing_coach.config.js"></script>
   <script>
     const form = document.querySelector("#coach-form");
     const imageRows = document.querySelector("#images");
     const status = document.querySelector("#status");
     const submitButton = document.querySelector("#submit");
+    const MAX_TOTAL_FILE_SIZE = 10 * 1024 * 1024;
+
+    const { url: serviceUrl, ...formDefaults } = DEFAULT_VALUES;
+    for (const [name, value] of Object.entries(formDefaults)) {
+      form.elements[name].value = value;
+    }
 
     function addImageRow() {
       const row = document.createElement("div");
@@ -95,6 +99,14 @@
         status.textContent = "请至少添加一张图片。";
         return;
       }
+      const totalFileSize = rows.reduce(
+        (sum, row) => sum + row.querySelector(".image-file").files[0].size,
+        0,
+      );
+      if (totalFileSize > MAX_TOTAL_FILE_SIZE) {
+        status.textContent = "图片文件总大小不能超过 10 MiB。";
+        return;
+      }
 
       const resultWindow = window.open("", "_blank");
       if (!resultWindow) {
@@ -114,7 +126,7 @@
             image_base64: await fileToBase64(file),
           };
         }));
-        const url = form.elements.url.value.trim().replace(/\/+$/, "");
+        const url = serviceUrl.trim().replace(/\/+$/, "");
         const endpoint = url.endsWith("/runs/wait") ? url : `${url}/runs/wait`;
         const response = await fetch(endpoint, {
           method: "POST",

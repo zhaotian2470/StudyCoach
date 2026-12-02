@@ -5,9 +5,8 @@ from .tools_env import load_env
 
 
 def create_chat_model() -> ChatOpenAI:
-    """创建聊天模型"""
+    """创建聊天模型：需要提前加载env"""
 
-    load_env()
     model = os.getenv("LLM_MODEL", "").strip()
     api_key = os.getenv("LLM_API_KEY", "").strip()
     base_url = os.getenv("LLM_BASE_URL", "").strip()
@@ -29,8 +28,8 @@ def create_chat_model() -> ChatOpenAI:
 
 
 def create_ocr_model() -> ChatOpenAI:
-    """创建提取图片文字的模型"""
-    load_env()
+    """创建提取图片文字的模型：需要提前加载env"""
+
     model = os.getenv("OCR_MODEL", "").strip()
     api_key = os.getenv("OCR_API_KEY", "").strip()
     base_url = os.getenv("OCR_BASE_URL", "").strip()
