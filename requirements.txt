@@ -11,3 +11,6 @@ PyMuPDF
 langchain-text-splitters
 jieba
 rank-bm25
+pgvector
+psycopg[binary]
+sqlalchemy
