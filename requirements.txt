@@ -7,3 +7,7 @@ langchain-core
 langgraph-cli[inmem]
 
 langgraph-sdk
+PyMuPDF
+langchain-text-splitters
+jieba
+rank-bm25
