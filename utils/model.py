@@ -1,7 +1,6 @@
 import os
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from pydantic import SecretStr
-from .tools_env import load_env
 
 
 def create_chat_model() -> ChatOpenAI:

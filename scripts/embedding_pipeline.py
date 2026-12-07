@@ -10,8 +10,8 @@ from pathlib import Path
 from infrastructure.rag.document_chunker import chunk_chapter_documents
 from infrastructure.rag.pdf_extractor import extract_chapter_documents
 from infrastructure.rag.raptor_index import build_raptor_index
-from tools.tools_env import load_env
-from tools.tools_model import create_chat_model, create_embedding_model
+from utils.env import load_env
+from utils.model import create_chat_model, create_embedding_model
 from infrastructure.pg.table_embedding_books import save_embedding_books
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]

@@ -1,7 +1,8 @@
 {
   "dependencies": ["."],
   "graphs": {
-    "writing_coach": "./graph/writing_coach_graph.py:graph"
+    "writing_coach": "./graph/writing_coach_graph.py:graph",
+    "literature_chat": "./graph/literature_chat_graph.py:graph"
   },
   "env": "./.env",
   "auth": {

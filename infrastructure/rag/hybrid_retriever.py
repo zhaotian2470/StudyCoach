@@ -4,6 +4,7 @@ from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import bindparam, create_engine, text
+from sqlalchemy.engine import Engine
 
 from infrastructure.rag.bm25_index import BM25Index
 from infrastructure.pg.table_embedding_books import generate_embedding_books_id
@@ -13,14 +14,12 @@ def hybrid_search(
     query: str,
     bm25_index: BM25Index,
     embedding_model: Embeddings,
-    connection_string: str,
-    k: int = 10,
+    engine: Engine,
+    k: int = 6,
 ) -> list[Document]:
     """两路各召回k条记录，按 RRF 分数融合并返回。"""
     if k <= 0:
         raise ValueError("k 必须大于 0")
-    if not connection_string.strip():
-        raise ValueError("connection_string 不能为空")
     if not query.strip():
         return []
 
@@ -36,14 +35,10 @@ def hybrid_search(
         ORDER BY embedding <=> :query_embedding
         LIMIT :k
     """).bindparams(bindparam("query_embedding", type_=Vector(1024)))
-    engine = create_engine(connection_string)
-    try:
-        with engine.connect() as connection:
-            vector_results = connection.execute(
-                statement, {"query_embedding": query_vector, "k": k}
-            ).mappings().all()
-    finally:
-        engine.dispose()
+    with engine.connect() as connection:
+        vector_results = connection.execute(
+            statement, {"query_embedding": query_vector, "k": k}
+        ).mappings().all()
 
     documents: dict[str, Document] = {}
     scores: dict[str, float] = {}
@@ -75,8 +70,8 @@ if __name__ == "__main__":
 
     from infrastructure.rag.document_chunker import chunk_chapter_documents
     from infrastructure.rag.pdf_extractor import extract_chapter_documents
-    from tools.tools_env import load_env
-    from tools.tools_model import create_embedding_model
+    from utils.env import load_env
+    from utils.model import create_embedding_model
 
     load_env()
     connection_string = os.getenv("PGVECTOR_CONNECTION_STRING", "").strip()
@@ -92,9 +87,11 @@ if __name__ == "__main__":
     query = " ".join(sys.argv[1:]).strip() or "贾宝玉的前身，是石头吗"
     embedding_model = create_embedding_model()
     embedding_model.check_embedding_ctx_length = False
-    results = hybrid_search(
-        query, BM25Index(chunks), embedding_model, connection_string
-    )
+    engine = create_engine(connection_string)
+    try:
+        results = hybrid_search(query, BM25Index(chunks), embedding_model, engine)
+    finally:
+        engine.dispose()
 
     print(f"查询：{query}，命中：{len(results)}")
     for index, document in enumerate(results, start=1):
