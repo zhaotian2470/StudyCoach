@@ -9,4 +9,4 @@
 ## 测试页面
 
 - `html/writing_coach.html`：写作教练。测试前，先修改
-  `html/writing_coach.config.js` 中的 `DEFAULT_VALUES`。
+  `html/study_coach.config.js` 中的 `DEFAULT_VALUES`。

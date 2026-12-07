@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>文学作品问答</title>
+  <style>
+    :root { font-family: -apple-system, BlinkMacSystemFont, "Microsoft YaHei", sans-serif; color: #253044; background: #f4f6f9; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 800px; min-height: 100vh; margin: auto; padding: 28px 20px; display: flex; flex-direction: column; }
+    h1 { margin: 0 0 6px; }
+    .hint { margin: 0 0 20px; color: #64748b; }
+    .panel { flex: 1; min-height: 0; display: flex; flex-direction: column; background: white; border-radius: 14px; box-shadow: 0 8px 30px #182a4412; overflow: hidden; }
+    .settings { padding: 18px; border-bottom: 1px solid #e2e8f0; }
+    .thread-row { display: flex; gap: 8px; margin-top: 12px; }
+    .thread-row input { min-width: 0; }
+    label { display: grid; gap: 7px; font-weight: 600; }
+    input, textarea { width: 100%; padding: 11px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; font-weight: 400; }
+    textarea { min-height: 76px; max-height: 200px; resize: vertical; }
+    #messages { flex: 1; min-height: 320px; max-height: 60vh; padding: 20px; overflow-y: auto; }
+    .message { max-width: 85%; margin: 0 0 16px; padding: 12px 15px; border-radius: 12px; background: #f1f5f9; }
+    .message.user { margin-left: auto; background: #e8edf9; }
+    .message strong { display: block; margin-bottom: 6px; font-size: 13px; }
+    .message p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+    .message.pending { color: #64748b; }
+    .message details { margin-top: 10px; font-size: 13px; }
+    .message summary { cursor: pointer; color: #526175; }
+    .message pre { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+    form { padding: 18px; border-top: 1px solid #e2e8f0; }
+    .actions { display: flex; justify-content: space-between; gap: 12px; margin-top: 10px; }
+    button { padding: 10px 16px; border: 0; border-radius: 8px; background: #334e9f; color: white; font: inherit; cursor: pointer; }
+    button.secondary { background: #e8edf9; color: #334e9f; }
+    button:disabled { opacity: .6; cursor: wait; }
+    #status { min-height: 24px; margin: 10px 0 0; color: #526175; }
+    @media (max-width: 640px) {
+      main { padding: 0; }
+      h1, .hint { margin-left: 16px; margin-right: 16px; }
+      h1 { margin-top: 20px; }
+      .panel { border-radius: 0; }
+      #messages { max-height: none; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>文学作品问答</h1>
+    <p class="hint">询问文学作品的人物、情节、章节或原文。</p>
+    <div class="panel">
+      <div class="settings">
+        <label>访问密钥
+          <input id="api-key" type="password" autocomplete="off" required form="chat-form">
+        </label>
+        <label for="thread-id" style="margin-top: 12px">Thread ID（留空则创建新对话）</label>
+        <div class="thread-row">
+          <input id="thread-id" type="text" autocomplete="off" placeholder="输入已有 thread ID">
+          <button id="load-chat" class="secondary" type="button">加载对话</button>
+        </div>
+      </div>
+      <div id="messages" role="log" aria-label="对话记录" aria-live="polite"></div>
+      <form id="chat-form">
+        <label for="message-input">你的问题</label>
+        <textarea id="message-input" placeholder="例如：林黛玉的父亲是谁？" required></textarea>
+        <div class="actions">
+          <button id="new-chat" class="secondary" type="button">新对话</button>
+          <button id="send" type="submit">发送</button>
+        </div>
+        <p id="status" role="status"></p>
+      </form>
+    </div>
+  </main>
+  <script src="study_coach.config.js"></script>
+  <script>
+    const form = document.querySelector("#chat-form");
+    const messages = document.querySelector("#messages");
+    const messageInput = document.querySelector("#message-input");
+    const sendButton = document.querySelector("#send");
+    const newChatButton = document.querySelector("#new-chat");
+    const loadChatButton = document.querySelector("#load-chat");
+    const threadInput = document.querySelector("#thread-id");
+    const apiKeyInput = document.querySelector("#api-key");
+    const status = document.querySelector("#status");
+    let activeThreadId = "";
+    let busy = false;
+
+    function setBusy(value) {
+      busy = value;
+      for (const control of [sendButton, newChatButton, loadChatButton, messageInput, threadInput]) {
+        control.disabled = value;
+      }
+    }
+
+    async function request(path, options = {}) {
+      const response = await fetch(DEFAULT_VALUES.url.trim().replace(/\/+$/, "") + path, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${apiKeyInput.value.trim()}`,
+          ...options.headers,
+        },
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+      return response;
+    }
+
+    function appendMessage(role, content, pending = false) {
+      const item = document.createElement("article");
+      item.className = `message ${role}${pending ? " pending" : ""}`;
+      const name = document.createElement("strong");
+      name.textContent = role === "user" ? "你" : "文学助手";
+      const body = document.createElement("p");
+      body.textContent = content;
+      item.append(name, body);
+      messages.append(item);
+      messages.scrollTop = messages.scrollHeight;
+      return item;
+    }
+
+    function appendTrace(parent, title, content) {
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      const body = document.createElement("pre");
+      summary.textContent = title;
+      body.textContent = content;
+      details.append(summary, body);
+      parent.append(details);
+      messages.scrollTop = messages.scrollHeight;
+    }
+
+    function renderThread(state) {
+      messages.replaceChildren();
+      for (const message of state.values?.messages || []) {
+        if (message.type === "human") {
+          appendMessage("user", String(message.content || ""));
+        } else if (
+          message.type === "ai" &&
+          !message.tool_calls?.length &&
+          typeof message.content === "string" &&
+          message.content.trim()
+        ) {
+          appendMessage("assistant", message.content);
+        }
+      }
+    }
+
+    async function loadThread(id) {
+      const response = await request(`/threads/${encodeURIComponent(id)}/state`);
+      renderThread(await response.json());
+      activeThreadId = id;
+      threadInput.value = id;
+      status.textContent = "已加载服务端对话。";
+    }
+
+    async function consumeStream(response, onUpdate) {
+      if (!response.body) throw new Error("浏览器无法读取流式响应。");
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let ended = false;
+
+      function processEvent(block) {
+        let event = "";
+        const data = [];
+        for (const line of block.split(/\r?\n/)) {
+          if (line.startsWith("event:")) event = line.slice(6).trim();
+          if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+        }
+        if (!data.length) return;
+        const payload = JSON.parse(data.join("\n"));
+        if (event === "updates") onUpdate(payload);
+        if (event === "error") {
+          throw new Error(payload.message || payload.error || JSON.stringify(payload));
+        }
+        if (event === "end") {
+          if (payload.status && payload.status !== "success") {
+            throw new Error(`运行结束：${payload.status}`);
+          }
+          ended = true;
+        }
+      }
+
+      while (true) {
+        const { value, done } = await reader.read();
+        buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+        let boundary;
+        while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+          processEvent(buffer.slice(0, boundary.index));
+          buffer = buffer.slice(boundary.index + boundary[0].length);
+        }
+        if (done) break;
+      }
+      if (buffer.trim()) processEvent(buffer);
+      if (!ended) throw new Error("流式响应提前结束。");
+    }
+
+    newChatButton.addEventListener("click", () => {
+      activeThreadId = "";
+      threadInput.value = "";
+      messages.replaceChildren();
+      status.textContent = "发送问题时将创建新对话。";
+      messageInput.focus();
+    });
+
+    loadChatButton.addEventListener("click", async () => {
+      const id = threadInput.value.trim();
+      if (!id || !apiKeyInput.value.trim()) {
+        status.textContent = "请输入访问密钥和 thread ID。";
+        return;
+      }
+      setBusy(true);
+      try {
+        await loadThread(id);
+      } catch (error) {
+        status.textContent = `加载失败：${error instanceof Error ? error.message : String(error)}`;
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    messageInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    });
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (busy || !form.reportValidity()) return;
+      const question = messageInput.value.trim();
+      if (!question) return;
+
+      setBusy(true);
+      let userMessage;
+      let pendingMessage;
+      let runAccepted = false;
+
+      try {
+        const requestedId = threadInput.value.trim();
+        if (requestedId && requestedId !== activeThreadId) {
+          await loadThread(requestedId);
+        } else if (!requestedId) {
+          const response = await request("/threads", {
+            method: "POST",
+            body: JSON.stringify({}),
+          });
+          activeThreadId = (await response.json()).thread_id;
+          threadInput.value = activeThreadId;
+        }
+
+        userMessage = appendMessage("user", question);
+        pendingMessage = appendMessage("assistant", "正在查找资料…", true);
+        messageInput.value = "";
+        status.textContent = "正在回答…";
+        const response = await request(`/threads/${encodeURIComponent(activeThreadId)}/runs/stream`, {
+          method: "POST",
+          body: JSON.stringify({
+            assistant_id: "literature_chat",
+            input: { messages: [{ type: "human", content: question }] },
+            stream_mode: "updates",
+            on_disconnect: "continue",
+          }),
+        });
+        runAccepted = true;
+        let answered = false;
+        await consumeStream(response, (update) => {
+          for (const [node, result] of Object.entries(update)) {
+            for (const message of result?.messages || []) {
+              if (node === "chat" && message.type === "ai") {
+                for (const call of message.tool_calls || []) {
+                  appendTrace(
+                    pendingMessage,
+                    `调用 ${call.name}`,
+                    JSON.stringify(call.args, null, 2),
+                  );
+                  status.textContent = "正在检索资料…";
+                }
+                if (typeof message.content === "string" && message.content.trim()) {
+                  pendingMessage.querySelector("p").textContent = message.content;
+                  pendingMessage.classList.remove("pending");
+                  answered = true;
+                }
+              } else if (node === "tools" && message.type === "tool") {
+                appendTrace(
+                  pendingMessage,
+                  `检索结果：${message.name || "工具"}`,
+                  String(message.content || ""),
+                );
+              }
+            }
+          }
+        });
+        if (!answered) throw new Error("响应中没有助手回答。");
+        status.textContent = "";
+      } catch (error) {
+        if (!runAccepted) {
+          userMessage?.remove();
+          pendingMessage?.remove();
+          messageInput.value = question;
+        }
+        const detail = error instanceof Error ? error.message : String(error);
+        status.textContent = runAccepted
+          ? `流已中断，请用 thread ID 加载服务端对话：${detail}`
+          : `发送失败：${detail}`;
+      } finally {
+        setBusy(false);
+        messageInput.focus();
+      }
+    });
+  </script>
+</body>
+</html>

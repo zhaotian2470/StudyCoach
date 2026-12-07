@@ -55,7 +55,7 @@
       <p id="status" role="status"></p>
     </form>
   </main>
-  <script src="writing_coach.config.js"></script>
+  <script src="study_coach.config.js"></script>
   <script>
     const form = document.querySelector("#coach-form");
     const imageRows = document.querySelector("#images");
@@ -126,7 +126,7 @@
             image_base64: await fileToBase64(file),
           };
         }));
-        const url = serviceUrl.trim().replace(/\/+$/, "");
+        const url = serviceUrl.trim().replace(/\/+$/, "") + "/runs/wait";
         const response = await fetch(url, {
           method: "POST",
           headers: {
