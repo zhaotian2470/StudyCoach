@@ -5,7 +5,7 @@
   },
   "env": "./.env",
   "auth": {
-    "path": "./auth.py:auth",
+    "path": "./auth/auth.py:auth",
     "disable_studio_auth": true
   }
 }

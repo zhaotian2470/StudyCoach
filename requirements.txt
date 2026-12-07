@@ -14,3 +14,5 @@ rank-bm25
 pgvector
 psycopg[binary]
 sqlalchemy
+numpy
+scikit-learn

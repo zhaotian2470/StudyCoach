@@ -5,72 +5,18 @@
 
 import os
 import sys
-from collections.abc import Sequence
 from pathlib import Path
-from uuid import NAMESPACE_URL, uuid5
 
-from langchain_core.documents import Document
-from pgvector.sqlalchemy import Vector
-from sqlalchemy import bindparam, create_engine, text
-from sqlalchemy.dialects.postgresql import JSONB
-
-from infrastructure.rag.chunk_embedder import embed_chunks
 from infrastructure.rag.document_chunker import chunk_chapter_documents
 from infrastructure.rag.pdf_extractor import extract_chapter_documents
+from infrastructure.rag.raptor_index import build_raptor_index
 from tools.tools_env import load_env
-from tools.tools_model import create_embedding_model
+from tools.tools_model import create_chat_model, create_embedding_model
+from infrastructure.pg.table_embedding_books import save_embedding_books
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
-
-def save_book_embeddings(
-    chunks: Sequence[Document],
-    vectors: Sequence[Sequence[float]],
-    connection_string: str,
-) -> list[str]:
-    """将分片和对应向量写入 embedding_books。"""
-    if len(chunks) != len(vectors):
-        raise ValueError("向量数量与分片数量不一致")
-    if any(len(vector) != 1024 for vector in vectors):
-        raise ValueError("向量维度必须为 1024")
-    if not chunks:
-        return []
-
-    rows = []
-    for chunk, vector in zip(chunks, vectors):
-        key = "|".join((
-            str(chunk.metadata["source"]),
-            str(chunk.metadata["chapter_number"]),
-            str(chunk.metadata["chunk_index"]),
-            chunk.page_content,
-        ))
-        rows.append({
-            "id": str(uuid5(NAMESPACE_URL, key)),
-            "document": chunk.page_content,
-            "embedding": list(vector),
-            "metadata": dict(chunk.metadata),
-        })
-
-    engine = create_engine(connection_string)
-    try:
-        with engine.begin() as connection:
-            statement = text("""
-                INSERT INTO embedding_books (id, document, embedding, metadata)
-                VALUES (:id, :document, :embedding, :metadata)
-                ON CONFLICT (id) DO UPDATE SET
-                    document = EXCLUDED.document,
-                    embedding = EXCLUDED.embedding,
-                    metadata = EXCLUDED.metadata
-            """).bindparams(
-                bindparam("embedding", type_=Vector(1024)),
-                bindparam("metadata", type_=JSONB),
-            )
-            connection.execute(statement, rows)
-    finally:
-        engine.dispose()
-    return [row["id"] for row in rows]
-
 
 def run_embedding_pipeline(pdf: Path, last_page: int, limit: int) -> None:
     """从 PDF 提取章节、生成分片向量并写入数据库。
@@ -99,9 +45,14 @@ def run_embedding_pipeline(pdf: Path, last_page: int, limit: int) -> None:
     embedding = create_embedding_model()
     embedding.check_embedding_ctx_length = False
     embedding.chunk_size = 20
-    vectors = embed_chunks(chunks, embedding)
-    saved_ids = save_book_embeddings(chunks, vectors, connection)
-    print(f"已从 {len(chapters)} 个章节中生成并写入 {len(saved_ids)} 个分片。")
+    nodes, vectors = build_raptor_index(chunks, embedding, create_chat_model())
+    saved_ids = save_embedding_books(
+        nodes, vectors, connection, replace_source=chunks[0].metadata["source"]
+    )
+    print(
+        f"已从 {len(chapters)} 个章节、{len(chunks)} 个原始分片中"
+        f"生成并写入 {len(saved_ids)} 个 RAPTOR 节点。"
+    )
     for saved_id in saved_ids:
         print(saved_id)
 
