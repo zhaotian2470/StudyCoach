@@ -7,6 +7,6 @@
 `./.venv/bin/langgraph dev --no-browser --n-jobs-per-worker 2`
 
 ## 测试页面
-
-- `html/writing_coach.html`：写作教练。测试前，先修改
-  `html/study_coach.config.js` 中的 `DEFAULT_VALUES`。
+测试前，先修改`html/study_coach.config.js`
+- `html/writing_coach.html`：写作教练。
+- `html/literature_chat.html`：文学作品回答。
