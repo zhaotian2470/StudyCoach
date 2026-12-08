@@ -25,10 +25,14 @@ class BM25Index:
         self._token_sets = tuple(frozenset(tokens) for tokens in tokenized)
         self._bm25 = BM25Okapi(tokenized)
 
-    def search(self, query: str, k: int = 10) -> list[Document]:
-        """按 BM25 分数返回与查询词匹配的文档。"""
+    def search(
+        self, query: str, k: int = 10, *, source: str | None = None
+    ) -> list[Document]:
+        """按 BM25 分数返回与查询词及来源匹配的文档。"""
         if k <= 0:
             raise ValueError("k 必须大于 0")
+        if source is not None and not source.strip():
+            raise ValueError("source 不能为空")
 
         tokens = _tokenize(query)
         if not tokens:
@@ -40,31 +44,47 @@ class BM25Index:
             index
             for index, terms in enumerate(self._token_sets)
             if terms & query_terms
+            and (source is None or self.documents[index].metadata.get("source") == source)
         )
         ranked = sorted(matches, key=lambda index: (-scores[index], index))
         return [self.documents[index] for index in ranked[:k]]
 
 
 if __name__ == "__main__":
-    from pathlib import Path
-
-    from chunker.common_chunker import CommonChunker
-    from chunker.constants import NUMBERED_NOTE_HEADER_PATTERN
-    from extractor.pdf_extractor import PDFExtractor
-
-    pdf_path = (
-        Path(__file__).resolve().parents[2]
-        / "resources/books/DreamofTheRedChamber.pdf"
+    from infrastructure.rag.book_info.book_catalog import (
+        DREAM_OF_THE_RED_CHAMBER,
+        JOURNEY_TO_THE_WEST,
+        get_all_books,
     )
-    chapters = PDFExtractor(pdf_path, last_page=1313).extract()
-    chunks = CommonChunker(chapters, note_header=NUMBERED_NOTE_HEADER_PATTERN).chunk()
-    index = BM25Index(chunks)
+    from infrastructure.rag.chunker.factory import create_chunker
+    from infrastructure.rag.extractor.factory import create_extractor
 
-    results = index.search("林黛玉", k=300)
-    assert results, "未找到“林黛玉”"
-    assert len(chapters) == 120
-    assert all("林黛玉" in result.page_content for result in results)
+    cases = {
+        DREAM_OF_THE_RED_CHAMBER: ("林黛玉", 120),
+        JOURNEY_TO_THE_WEST: ("孙悟空", 101),
+    }
+    all_chunks = []
+    prepared = []
+    for book in get_all_books():
+        chapters = create_extractor(book).extract()
+        chunks = create_chunker(book, chapters).chunk()
+        all_chunks.extend(chunks)
+        if book in cases:
+            query, expected_chapters = cases[book]
+            prepared.append((book, query, expected_chapters, len(chapters), len(chunks)))
 
-    print(f"索引章节：{len(chapters)}，分片：{len(chunks)}，命中：{len(results)}")
-    for result in results:
-        print(f"第{result.metadata['chapter_number']}回：{result.page_content[:120]}")
+    index = BM25Index(all_chunks)
+    for book, query, expected_chapters, chapter_count, chunk_count in prepared:
+        source = str(book.path.resolve())
+        results = index.search(query, k=10, source=source)
+        assert chapter_count == expected_chapters
+        assert results, f"未找到“{query}”"
+        assert all(query in result.page_content for result in results)
+        assert all(result.metadata["source"] == source for result in results)
+
+        print(
+            f"《{book.title}》索引章节：{chapter_count}，"
+            f"分片：{chunk_count}，命中：{len(results)}"
+        )
+        for result in results:
+            print(f"第{result.metadata['chapter_number']}回：{result.page_content[:120]}")

@@ -1,6 +1,5 @@
 """按章节提取 TXT 内容。"""
 
-import re
 import sys
 from pathlib import Path
 
@@ -9,30 +8,27 @@ from langchain_core.documents import Document
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from infrastructure.rag.extractor.chapter_number import parse_chapter_number
+from infrastructure.rag.book_info.book_catalog import BookSpec
 from infrastructure.rag.extractor.common_extractor import CommonExtractor
-
-
-_HEADING = re.compile(
-    r"^《》目录[ \t\u3000]*"
-    r"(?P<label>第(?P<number>[零〇一二三四五六七八九十百千两\d]+)回|附录)"
-    r"[ \t\u3000]*(?P<title>[^\r\n]*)\r?$",
-    re.MULTILINE,
-)
 
 
 class TXTExtractor(CommonExtractor):
     """将带有“《》目录”标题的 TXT 提取为章节文档。"""
 
-    def __init__(self, txt_path: str | Path) -> None:
-        self.path = Path(txt_path)
+    def __init__(self, book: BookSpec) -> None:
+        self.path = book.path
+        self.chapter_heading = book.chapter_heading
+        self.parse_chapter_number = book.parse_chapter_number
 
     def extract(self) -> list[Document]:
         if not self.path.is_file():
             raise FileNotFoundError(f"TXT 文件不存在：{self.path}")
 
         text = self.path.read_text(encoding="utf-8-sig")
-        headings = list(_HEADING.finditer(text))
+        headings = (
+            list(self.chapter_heading.finditer(text))
+            if self.chapter_heading else []
+        )
         if not headings:
             raise ValueError(f"TXT 没有可用的章节标题：{self.path}")
 
@@ -47,7 +43,7 @@ class TXTExtractor(CommonExtractor):
                     page_content=f"{heading['label']} {title}\n{body}",
                     metadata={
                         "source": str(self.path.resolve()),
-                        "chapter_number": parse_chapter_number(number) if number else 0,
+                        "chapter_number": self.parse_chapter_number(number) if number else 0,
                         "chapter_title": title,
                     },
                 )
@@ -56,11 +52,9 @@ class TXTExtractor(CommonExtractor):
 
 
 if __name__ == "__main__":
-    txt_path = (
-        Path(__file__).resolve().parents[3]
-        / "resources/books/JourneytoTheWest.txt"
-    )
-    chapters = TXTExtractor(txt_path).extract()
+    from infrastructure.rag.book_info.book_catalog import JOURNEY_TO_THE_WEST
+
+    chapters = TXTExtractor(JOURNEY_TO_THE_WEST).extract()
 
     for label, chapter in (
         ("第一回", chapters[0]),

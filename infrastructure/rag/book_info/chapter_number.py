@@ -7,7 +7,7 @@ _CHINESE_DIGITS = {
 _CHINESE_UNITS = {"十": 10, "百": 100, "千": 1000}
 
 
-def parse_chapter_number(value: str) -> int:
+def parse_chinese_chapter_number(value: str) -> int:
     if not value:
         raise ValueError("章节序号不能为空")
     if value.isdecimal():

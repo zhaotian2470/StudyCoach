@@ -9,7 +9,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from infrastructure.rag.chunker.constants import NUMBERED_NOTE_HEADER_PATTERN
+from infrastructure.rag.book_info.book_catalog import BookSpec
 from infrastructure.rag.chunker.types import ContentType
 
 
@@ -23,11 +23,11 @@ _DEFAULT_CHUNK_SEPARATORS = (
 class CommonChunker:
     def __init__(
         self,
+        book: BookSpec,
         chapters: Sequence[Document],
         *,
         chunk_size: int = _DEFAULT_CHUNK_SIZE,
         chunk_overlap: int = _DEFAULT_CHUNK_OVERLAP,
-        note_header: str | None = None,
     ) -> None:
         if chunk_size <= 0:
             raise ValueError("chunk_size 必须大于 0")
@@ -35,7 +35,7 @@ class CommonChunker:
             raise ValueError("chunk_overlap 必须在 0 到 chunk_size 之间")
 
         self.chapters = chapters
-        self._note_header = re.compile(note_header) if note_header else None
+        self._note_header = re.compile(book.note_header) if book.note_header else None
         self._splitter = RecursiveCharacterTextSplitter(
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
@@ -91,23 +91,13 @@ class CommonChunker:
 
 
 if __name__ == "__main__":
+    from infrastructure.rag.book_info.book_catalog import get_all_books
+    from infrastructure.rag.chunker.factory import create_chunker
     from infrastructure.rag.extractor.factory import create_extractor
 
-    books_path = Path(__file__).resolve().parents[3] / "resources/books"
-    for book, book_path, note_header in (
-        (
-            "红楼梦 PDF",
-            books_path / "DreamofTheRedChamber.pdf",
-            NUMBERED_NOTE_HEADER_PATTERN,
-        ),
-        (
-            "西游记 TXT",
-            books_path / "JourneytoTheWest.txt",
-            None,
-        ),
-    ):
-        chapters = create_extractor(book_path).extract()
-        chunks = CommonChunker(chapters, note_header=note_header).chunk()
+    for book in get_all_books():
+        chapters = create_extractor(book).extract()
+        chunks = create_chunker(book, chapters).chunk()
         body_chunks = [
             chunk for chunk in chunks
             if chunk.metadata["content_type"] == ContentType.BODY
@@ -117,7 +107,7 @@ if __name__ == "__main__":
             if chunk.metadata["content_type"] == ContentType.NOTE
         ]
 
-        print(f"\n{book}：{len(chapters)} 个章节，{len(chunks)} 个分片")
+        print(f"\n{book.title}：{len(chapters)} 个章节，{len(chunks)} 个分片")
         middle = max(0, (len(body_chunks) - 3) // 2)
         samples = [
             ("正文前 3 个分片", body_chunks[:3]),

@@ -6,6 +6,8 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import bindparam, create_engine, text
 from sqlalchemy.dialects.postgresql import JSONB
 
+EMBEDDING_DIMENSION = 1024
+
 
 def generate_embedding_books_id(document: Document) -> str:
     """按分片来源、章节、序号和正文生成稳定 ID。"""
@@ -28,7 +30,7 @@ def save_embedding_books(
     """将分片和对应向量写入 embedding_books。"""
     if len(chunks) != len(vectors):
         raise ValueError("向量数量与分片数量不一致")
-    if any(len(vector) != 1024 for vector in vectors):
+    if any(len(vector) != EMBEDDING_DIMENSION for vector in vectors):
         raise ValueError("向量维度必须为 1024")
     if replace_source is not None and (
         not replace_source
@@ -63,7 +65,7 @@ def save_embedding_books(
                     embedding = EXCLUDED.embedding,
                     metadata = EXCLUDED.metadata
             """).bindparams(
-                bindparam("embedding", type_=Vector(1024)),
+                bindparam("embedding", type_=Vector(EMBEDDING_DIMENSION)),
                 bindparam("metadata", type_=JSONB),
             )
             connection.execute(statement, rows)

@@ -7,6 +7,7 @@ import os
 import sys
 from pathlib import Path
 
+from infrastructure.rag.book_info.book_catalog import BookSpec, JOURNEY_TO_THE_WEST
 from infrastructure.rag.chunker.factory import create_chunker
 from infrastructure.rag.extractor.factory import create_extractor
 from infrastructure.rag.raptor_index import build_raptor_index
@@ -18,11 +19,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-def run_embedding_pipeline(path: Path, limit: int | None = None) -> None:
+def run_embedding_pipeline(book: BookSpec, limit: int | None = None) -> None:
     """从文档提取章节、生成分片向量并写入数据库。
 
     Args:
-        path: 要处理的文档路径。
+        book: 要处理的作品配置。
         limit: 处理的分片数量上限。None 表示不限制；
             负数会抛出 ValueError。提取和切分会在应用限制前完成。
     """
@@ -33,8 +34,8 @@ def run_embedding_pipeline(path: Path, limit: int | None = None) -> None:
     if not connection:
         raise ValueError("PGVECTOR_CONNECTION_STRING 不能为空")
 
-    chapters = create_extractor(path).extract()
-    chunks = create_chunker(path, chapters).chunk()
+    chapters = create_extractor(book).extract()
+    chunks = create_chunker(book, chapters).chunk()
     if limit is not None:
         chunks = chunks[:limit]
     if not chunks:
@@ -58,6 +59,6 @@ def run_embedding_pipeline(path: Path, limit: int | None = None) -> None:
 if __name__ == "__main__":
     load_env()
     run_embedding_pipeline(
-        path=PROJECT_ROOT / "resources/books/JourneytoTheWest.txt",
+        book=JOURNEY_TO_THE_WEST,
         limit=None,
     )

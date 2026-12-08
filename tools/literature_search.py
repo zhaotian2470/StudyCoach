@@ -3,21 +3,25 @@
 import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated
 
 from langchain_core.tools import tool
+from pydantic import Field
 from sqlalchemy import create_engine
 
 from infrastructure.rag.bm25_index import BM25Index
-from infrastructure.rag.chunker.common_chunker import CommonChunker
-from infrastructure.rag.chunker.constants import NUMBERED_NOTE_HEADER_PATTERN
+from infrastructure.rag.book_info.book_catalog import (
+    BOOKS_BY_FILENAME,
+    get_all_books,
+    get_book_by_title,
+)
+from infrastructure.rag.chunker.factory import create_chunker
 from infrastructure.rag.hybrid_retriever import hybrid_search
-from infrastructure.rag.extractor.pdf_extractor import PDFExtractor
+from infrastructure.rag.extractor.factory import create_extractor
 from utils.model import create_embedding_model
 
 
-_BOOKS_DIR = Path(__file__).resolve().parents[1] / "resources/books"
-_LAST_PAGE_BY_NAME = {"DreamofTheRedChamber.pdf": 1313}
-_TITLE_BY_NAME = {"DreamofTheRedChamber.pdf": "红楼梦"}
+_BOOK_TITLES = "、".join(book.title for book in get_all_books())
 
 
 @lru_cache(maxsize=1)
@@ -27,16 +31,11 @@ def _retrieval_dependencies():
     if not connection_string:
         raise ValueError("PGVECTOR_CONNECTION_STRING 不能为空")
 
-    chapters = [
-        chapter
-        for pdf_path in sorted(_BOOKS_DIR.glob("*.pdf"))
-        for chapter in PDFExtractor(
-            pdf_path, last_page=_LAST_PAGE_BY_NAME.get(pdf_path.name)
-        ).extract()
-    ]
-    index = BM25Index(
-        CommonChunker(chapters, note_header=NUMBERED_NOTE_HEADER_PATTERN).chunk()
-    )
+    chunks = []
+    for book in get_all_books():
+        chapters = create_extractor(book).extract()
+        chunks.extend(create_chunker(book, chapters).chunk())
+    index = BM25Index(chunks)
     embedding_model = create_embedding_model()
     embedding_model.check_embedding_ctx_length = False
     engine = create_engine(connection_string)
@@ -44,23 +43,49 @@ def _retrieval_dependencies():
 
 
 @tool
-def search_literature(query: str) -> str:
-    """检索文学作品原文及摘要，用于回答人物、情节、章节等相关问题。"""
+def search_literature(
+    query: Annotated[
+        str,
+        Field(description="要检索的具体问题或关键词，保留人物、情节、章节等关键线索。"),
+    ],
+    book_title: Annotated[
+        str,
+        Field(
+            description=(
+                "指定检索的作品书名，只能填写书目中的准确书名："
+                f"{_BOOK_TITLES}。"
+                "不要添加书名号，也不要填写别名、文件名、人物名或章节名；"
+                "涉及多部作品时，请分别调用本工具。"
+            )
+        ),
+    ],
+) -> str:
+    """按书目目录中的书名检索文学作品原文及摘要，用于回答人物、情节、章节等相关问题。"""
     """需要提前加载环境变量"""
     query = query.strip()
     if not query:
         return "检索问题不能为空。"
 
+    book_title = book_title.strip()
+    if not book_title:
+        return "书名不能为空。"
+    try:
+        selected_book = get_book_by_title(book_title)
+    except ValueError as exc:
+        return f"{exc}。可选书名：{_BOOK_TITLES}。"
+
     index, embedding_model, engine = _retrieval_dependencies()
-    documents = hybrid_search(query, index, embedding_model, engine)
+    documents = hybrid_search(
+        query, index, embedding_model, engine,
+        source=str(selected_book.path.resolve()),
+    )
 
     passages = []
     for document in documents:
         metadata = document.metadata
         source_name = Path(str(metadata.get("source", ""))).name
-        book_title = _TITLE_BY_NAME.get(
-            source_name, Path(source_name).stem or "未知作品"
-        )
+        book = BOOKS_BY_FILENAME.get(source_name)
+        book_title = book.title if book else Path(source_name).stem or "未知作品"
 
         chapter_number = metadata.get("chapter_number")
         chapter_numbers = metadata.get("chapter_numbers") or []

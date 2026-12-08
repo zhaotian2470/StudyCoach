@@ -8,13 +8,10 @@ from langchain_core.documents import Document
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from infrastructure.rag.extractor.chapter_number import parse_chapter_number
+from infrastructure.rag.book_info.book_catalog import BookSpec
 from infrastructure.rag.extractor.common_extractor import CommonExtractor
 
 
-_CHAPTER_HEADING = re.compile(
-    r"^第(?P<number>[零〇一二三四五六七八九十百千两\d]+)[回章]\s*(?P<title>.*)$"
-)
 _SINGLE_NEWLINE = re.compile(r"(?<!\n)\n(?!\n)")
 
 
@@ -60,11 +57,11 @@ def _clean_page_text(page: pymupdf.Page) -> str:
 class PDFExtractor(CommonExtractor):
     """按 PDF 书签提取章节。"""
 
-    def __init__(
-        self, pdf_path: str | Path, *, last_page: int | None = None
-    ) -> None:
-        self.path = Path(pdf_path)
-        self.last_page = last_page
+    def __init__(self, book: BookSpec) -> None:
+        self.path = book.path
+        self.last_page = book.last_page
+        self.chapter_heading = book.chapter_heading
+        self.parse_chapter_number = book.parse_chapter_number
 
     def extract(self) -> list[Document]:
         """提取章节；last_page 是可选的最后正文页码。"""
@@ -80,7 +77,10 @@ class PDFExtractor(CommonExtractor):
 
             toc = pdf.get_toc()
             for index, (level, title, start_page) in enumerate(toc):
-                heading = _CHAPTER_HEADING.match(title.strip())
+                heading = (
+                    self.chapter_heading.match(title.strip())
+                    if self.chapter_heading else None
+                )
                 if heading is None or start_page < 1:
                     continue
                 if last_page is not None and start_page > last_page:
@@ -104,7 +104,7 @@ class PDFExtractor(CommonExtractor):
                             page_content=content,
                             metadata={
                                 "source": str(path.resolve()),
-                                "chapter_number": parse_chapter_number(heading["number"]),
+                                "chapter_number": self.parse_chapter_number(heading["number"]),
                                 "chapter_title": " ".join(
                                     heading["title"].split()
                                 ) or title.strip(),
@@ -120,11 +120,10 @@ class PDFExtractor(CommonExtractor):
 
 
 if __name__ == "__main__":
-    pdf_path = (
-        Path(__file__).resolve().parents[3]
-        / "resources/books/DreamofTheRedChamber.pdf"
-    )
-    chapters = PDFExtractor(pdf_path, last_page=1313).extract()
+    from infrastructure.rag.book_info.book_catalog import DREAM_OF_THE_RED_CHAMBER
+
+    book = DREAM_OF_THE_RED_CHAMBER
+    chapters = PDFExtractor(book).extract()
 
     for label, chapter in (
         ("第一回", chapters[0]),
