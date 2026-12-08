@@ -16,7 +16,7 @@ from prompts.prompts_essay import (
     REVISION_FEEDBACK_SYSTEM_PROMPT,
     ESSAY_REVISION_SYSTEM_PROMPT,
 )
-from utils.essay_review_html import build_essay_review_html
+from infrastructure.html.essay_review_html import build_essay_review_html
 from utils.env import load_env, query_env_value_positive_int
 from utils.model import create_chat_model, create_ocr_model
 
