@@ -75,7 +75,7 @@ if __name__ == "__main__":
 
     index = BM25Index(all_chunks)
     for book, query, expected_chapters, chapter_count, chunk_count in prepared:
-        source = str(book.path.resolve())
+        source = str(book.relative_path)
         results = index.search(query, k=10, source=source)
         assert chapter_count == expected_chapters
         assert results, f"未找到“{query}”"

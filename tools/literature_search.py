@@ -60,7 +60,10 @@ def search_literature(
         ),
     ],
 ) -> str:
-    """按书目目录中的书名检索文学作品原文及摘要，用于回答人物、情节、章节等相关问题。"""
+    """仅当书目中的某部作品有助于回答用户问题时，才调用本工具检索该作品的原文及摘要。
+    将相关作品的准确书名填入 book_title；不要检索无关作品。
+    如果书目中的作品均无助于回答，则不要调用本工具。
+    """
     """需要提前加载环境变量"""
     query = query.strip()
     if not query:
@@ -77,7 +80,7 @@ def search_literature(
     index, embedding_model, engine = _retrieval_dependencies()
     documents = hybrid_search(
         query, index, embedding_model, engine,
-        source=str(selected_book.path.resolve()),
+        source=str(selected_book.relative_path),
     )
 
     passages = []

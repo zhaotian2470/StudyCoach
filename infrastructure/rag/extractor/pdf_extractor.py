@@ -58,7 +58,8 @@ class PDFExtractor(CommonExtractor):
     """按 PDF 书签提取章节。"""
 
     def __init__(self, book: BookSpec) -> None:
-        self.path = book.path
+        self.book = book
+        self.path = book.relative_path
         self.last_page = book.last_page
         self.chapter_heading = book.chapter_heading
         self.parse_chapter_number = book.parse_chapter_number
@@ -67,11 +68,12 @@ class PDFExtractor(CommonExtractor):
         """提取章节；last_page 是可选的最后正文页码。"""
         path = self.path
         last_page = self.last_page
-        if not path.is_file():
-            raise FileNotFoundError(f"PDF 文件不存在：{path}")
-
         documents: list[Document] = []
-        with pymupdf.open(path) as pdf:
+        try:
+            pdf = pymupdf.open(self.book.absolute_path)
+        except pymupdf.FileNotFoundError as exc:
+            raise FileNotFoundError(f"PDF 文件不存在：{path}") from exc
+        with pdf:
             if last_page is not None and not 1 <= last_page <= len(pdf):
                 raise ValueError(f"last_page 必须在 1 到 {len(pdf)} 之间")
 
@@ -103,7 +105,7 @@ class PDFExtractor(CommonExtractor):
                         Document(
                             page_content=content,
                             metadata={
-                                "source": str(path.resolve()),
+                                "source": str(path),
                                 "chapter_number": self.parse_chapter_number(heading["number"]),
                                 "chapter_title": " ".join(
                                     heading["title"].split()

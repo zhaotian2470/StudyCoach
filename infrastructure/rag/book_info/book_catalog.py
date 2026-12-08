@@ -7,7 +7,8 @@ from pathlib import Path
 
 from infrastructure.rag.book_info.chapter_number import parse_chinese_chapter_number
 
-BOOKS_DIR = Path(__file__).resolve().parents[3] / "resources" / "books"
+BOOKS_RELATIVE_DIR = Path("resources") / "books"
+BOOKS_ABSOLUTE_DIR = Path(__file__).resolve().parents[3] / BOOKS_RELATIVE_DIR
 
 
 @dataclass(frozen=True)
@@ -20,8 +21,12 @@ class BookSpec:
     note_header: str | None = None
 
     @property
-    def path(self) -> Path:
-        return BOOKS_DIR / self.filename
+    def relative_path(self) -> Path:
+        return BOOKS_RELATIVE_DIR / self.filename
+
+    @property
+    def absolute_path(self) -> Path:
+        return BOOKS_ABSOLUTE_DIR / self.filename
 
 
 DREAM_OF_THE_RED_CHAMBER = BookSpec(

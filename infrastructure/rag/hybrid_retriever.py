@@ -100,7 +100,7 @@ if __name__ == "__main__":
     try:
         cases = (
             ("贾宝玉的前身，是石头吗", {
-                "source": str(DREAM_OF_THE_RED_CHAMBER.path.resolve())
+                "source": str(DREAM_OF_THE_RED_CHAMBER.relative_path)
             }),
             ("孙悟空大闹天宫", {}),
         )

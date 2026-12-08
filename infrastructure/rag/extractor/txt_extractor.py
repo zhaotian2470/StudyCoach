@@ -16,15 +16,16 @@ class TXTExtractor(CommonExtractor):
     """将带有“《》目录”标题的 TXT 提取为章节文档。"""
 
     def __init__(self, book: BookSpec) -> None:
-        self.path = book.path
+        self.book = book
+        self.path = book.relative_path
         self.chapter_heading = book.chapter_heading
         self.parse_chapter_number = book.parse_chapter_number
 
     def extract(self) -> list[Document]:
-        if not self.path.is_file():
-            raise FileNotFoundError(f"TXT 文件不存在：{self.path}")
-
-        text = self.path.read_text(encoding="utf-8-sig")
+        try:
+            text = self.book.absolute_path.read_text(encoding="utf-8-sig")
+        except FileNotFoundError as exc:
+            raise FileNotFoundError(f"TXT 文件不存在：{self.path}") from exc
         headings = (
             list(self.chapter_heading.finditer(text))
             if self.chapter_heading else []
@@ -42,7 +43,7 @@ class TXTExtractor(CommonExtractor):
                 Document(
                     page_content=f"{heading['label']} {title}\n{body}",
                     metadata={
-                        "source": str(self.path.resolve()),
+                        "source": str(self.path),
                         "chapter_number": self.parse_chapter_number(number) if number else 0,
                         "chapter_title": title,
                     },
