@@ -8,9 +8,10 @@ from langchain_core.tools import tool
 from sqlalchemy import create_engine
 
 from infrastructure.rag.bm25_index import BM25Index
-from infrastructure.rag.document_chunker import chunk_chapter_documents
+from infrastructure.rag.chunker.common_chunker import CommonChunker
+from infrastructure.rag.chunker.constants import NUMBERED_NOTE_HEADER_PATTERN
 from infrastructure.rag.hybrid_retriever import hybrid_search
-from infrastructure.rag.pdf_extractor import extract_chapter_documents
+from infrastructure.rag.extractor.pdf_extractor import PDFExtractor
 from utils.model import create_embedding_model
 
 
@@ -29,11 +30,13 @@ def _retrieval_dependencies():
     chapters = [
         chapter
         for pdf_path in sorted(_BOOKS_DIR.glob("*.pdf"))
-        for chapter in extract_chapter_documents(
+        for chapter in PDFExtractor(
             pdf_path, last_page=_LAST_PAGE_BY_NAME.get(pdf_path.name)
-        )
+        ).extract()
     ]
-    index = BM25Index(chunk_chapter_documents(chapters))
+    index = BM25Index(
+        CommonChunker(chapters, note_header=NUMBERED_NOTE_HEADER_PATTERN).chunk()
+    )
     embedding_model = create_embedding_model()
     embedding_model.check_embedding_ctx_length = False
     engine = create_engine(connection_string)

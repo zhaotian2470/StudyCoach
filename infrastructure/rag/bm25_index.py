@@ -48,15 +48,16 @@ class BM25Index:
 if __name__ == "__main__":
     from pathlib import Path
 
-    from document_chunker import chunk_chapter_documents
-    from pdf_extractor import extract_chapter_documents
+    from chunker.common_chunker import CommonChunker
+    from chunker.constants import NUMBERED_NOTE_HEADER_PATTERN
+    from extractor.pdf_extractor import PDFExtractor
 
     pdf_path = (
         Path(__file__).resolve().parents[2]
         / "resources/books/DreamofTheRedChamber.pdf"
     )
-    chapters = extract_chapter_documents(pdf_path, last_page=1313)
-    chunks = chunk_chapter_documents(chapters)
+    chapters = PDFExtractor(pdf_path, last_page=1313).extract()
+    chunks = CommonChunker(chapters, note_header=NUMBERED_NOTE_HEADER_PATTERN).chunk()
     index = BM25Index(chunks)
 
     results = index.search("林黛玉", k=300)

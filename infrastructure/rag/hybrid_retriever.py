@@ -68,8 +68,9 @@ if __name__ == "__main__":
     import sys
     from pathlib import Path
 
-    from infrastructure.rag.document_chunker import chunk_chapter_documents
-    from infrastructure.rag.pdf_extractor import extract_chapter_documents
+    from infrastructure.rag.chunker.common_chunker import CommonChunker
+    from infrastructure.rag.chunker.constants import NUMBERED_NOTE_HEADER_PATTERN
+    from infrastructure.rag.extractor.pdf_extractor import PDFExtractor
     from utils.env import load_env
     from utils.model import create_embedding_model
 
@@ -82,8 +83,8 @@ if __name__ == "__main__":
         Path(__file__).resolve().parents[2]
         / "resources/books/DreamofTheRedChamber.pdf"
     )
-    chapters = extract_chapter_documents(pdf_path, last_page=1313)
-    chunks = chunk_chapter_documents(chapters)
+    chapters = PDFExtractor(pdf_path, last_page=1313).extract()
+    chunks = CommonChunker(chapters, note_header=NUMBERED_NOTE_HEADER_PATTERN).chunk()
     query = " ".join(sys.argv[1:]).strip() or "贾宝玉的前身，是石头吗"
     embedding_model = create_embedding_model()
     embedding_model.check_embedding_ctx_length = False

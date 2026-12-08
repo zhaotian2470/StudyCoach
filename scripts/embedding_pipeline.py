@@ -1,4 +1,4 @@
-"""从 PDF 提取章节、生成向量，并写入 embedding_books。
+"""从文档提取章节、生成向量，并写入 embedding_books。
 
 运行示例：./.venv/bin/python scripts/embedding_pipeline.py
 """
@@ -7,8 +7,8 @@ import os
 import sys
 from pathlib import Path
 
-from infrastructure.rag.document_chunker import chunk_chapter_documents
-from infrastructure.rag.pdf_extractor import extract_chapter_documents
+from infrastructure.rag.chunker.factory import create_chunker
+from infrastructure.rag.extractor.factory import create_extractor
 from infrastructure.rag.raptor_index import build_raptor_index
 from utils.env import load_env
 from utils.model import create_chat_model, create_embedding_model
@@ -18,29 +18,27 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-def run_embedding_pipeline(pdf: Path, last_page: int, limit: int) -> None:
-    """从 PDF 提取章节、生成分片向量并写入数据库。
+def run_embedding_pipeline(path: Path, limit: int | None = None) -> None:
+    """从文档提取章节、生成分片向量并写入数据库。
 
     Args:
-        pdf: 要处理的 PDF 路径。
-        last_page: 最后一页正文的页码。
-        limit: 处理的分片数量上限。0 表示处理全部分片；正数仅处理
-            前 limit 个分片；负数会抛出 ValueError。PDF 提取和切分
-            会在应用此限制前完成。
+        path: 要处理的文档路径。
+        limit: 处理的分片数量上限。None 表示不限制；
+            负数会抛出 ValueError。提取和切分会在应用限制前完成。
     """
-    if limit < 0:
+    if limit is not None and limit < 0:
         raise ValueError("limit 不能为负数")
 
     connection = os.getenv("PGVECTOR_CONNECTION_STRING", "").strip()
     if not connection:
         raise ValueError("PGVECTOR_CONNECTION_STRING 不能为空")
 
-    chapters = extract_chapter_documents(pdf, last_page=last_page)
-    chunks = chunk_chapter_documents(chapters)
-    if limit:
+    chapters = create_extractor(path).extract()
+    chunks = create_chunker(path, chapters).chunk()
+    if limit is not None:
         chunks = chunks[:limit]
     if not chunks:
-        raise ValueError("PDF 未生成任何分片")
+        raise ValueError("文档未生成任何分片")
 
     embedding = create_embedding_model()
     embedding.check_embedding_ctx_length = False
@@ -60,7 +58,6 @@ def run_embedding_pipeline(pdf: Path, last_page: int, limit: int) -> None:
 if __name__ == "__main__":
     load_env()
     run_embedding_pipeline(
-        pdf=PROJECT_ROOT / "resources/books/DreamofTheRedChamber.pdf",
-        last_page=1313,
-        limit=0,
+        path=PROJECT_ROOT / "resources/books/JourneytoTheWest.txt",
+        limit=None,
     )
